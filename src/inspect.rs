@@ -31,7 +31,7 @@
 //!
 //! The inspector path is also a clean place to put a single source of
 //! truth for "what's the wire size of plane k of an arbitrary
-//! ([`Fourcc`], width, height, num_slices, descriptor) tuple"
+//! ([`Fourcc`](crate::fourcc::Fourcc), width, height, num_slices, descriptor) tuple"
 //! — useful when a caller wants to *pre-compute* an upper or lower
 //! bound on a frame's encoded size before encoding runs.
 //!
@@ -151,7 +151,7 @@ impl SliceLayout {
 #[non_exhaustive]
 pub struct PlaneLayout {
     /// Wire-format plane index (0..plane_count). Plane 0 is the luma
-    /// plane (YUV) or G plane (RGB[A]) per `spec/02` §3.
+    /// plane (YUV) or G plane (`RGB[A]`) per `spec/02` §3.
     pub plane_idx: usize,
     /// Plane width in samples (per-FourCC chroma-subsampled for U/V).
     pub width: u32,
@@ -466,7 +466,7 @@ impl PlaneLayout {
     /// Integer Kraft numerator of this plane's descriptor: the
     /// `2^max_code_length`-scaled Kraft sum
     /// `Σ count · 2^(max_code_length - code_length)` over the
-    /// [`code_length_histogram`] tiers (`spec/05` §2.2 step 3). Returns
+    /// `code_length_histogram` tiers (`spec/05` §2.2 step 3). Returns
     /// `0` for the empty histogram (`active_symbol_count == 0`).
     ///
     /// A canonical-Huffman descriptor satisfies Kraft **equality**

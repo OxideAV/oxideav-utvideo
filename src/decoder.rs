@@ -5,7 +5,7 @@
 //! 1. Walk the chunk payload plane-by-plane per `spec/02` §7,
 //!    extracting the 256-byte Huffman descriptor + slice-end-offset
 //!    table + slice data for each plane in turn.
-//! 2. Build a [`HuffmanTable`](crate::huffman::HuffmanTable) for each
+//! 2. Build a [`HuffmanTable`] for each
 //!    plane and decode every slice's residuals via the bit reader.
 //! 3. Inverse-predict each slice using the predictor named by
 //!    `frame_info & 0x300`.

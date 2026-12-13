@@ -342,7 +342,7 @@ fn entropy_proxy(residuals: &[u8]) -> f64 {
 /// residuals genuinely characterise the predictor's behaviour). Each
 /// predictor's per-row residuals are computed via [`forward_slice`]
 /// over the sampled-row range; the predictor with the lowest
-/// [`entropy_proxy`] wins.
+/// `entropy_proxy` wins.
 ///
 /// Ties (within `1e-6` bits) break in the order
 /// `Gradient → Median → Left → None`: this matches the round-11
