@@ -140,22 +140,15 @@ worker budget clamped to the slice count
   explicit budget with the same threshold gate; the forced
   `*_parallel` entry points take the budget with no threshold gate.
 
-The budget is a pure scheduling input: output is **byte-identical for
-every budget** (pinned across the whole 19-fixture reference corpus at
-budgets 1/2/8, on both the direct and trait surfaces, by
-`tests/round420_execution_invariance.rs`). The `thread_scaling` bench
-keeps the win measured — re-measured this round at 1280×720 ULY4, 8
-slices, gradient predictor: decode 5.3 ms → 2.8 ms at 2 workers →
-1.5 ms at 4 (3.5×) → 0.96 ms at 8 or more (5.5×); encode 2.5 ms →
-1.5 ms at 2 → 1.0 ms at 4 (2.5×), with nothing further beyond 4 (the
-per-plane code-length build is serial and each plane opens two short
-thread scopes). An earlier revision of this file claimed 5.8× decode
-at 4 workers; that figure was not reproducible.
+Workers take contiguous batches with at most one slice difference in
+size. The caller processes one batch, so a budget of four uses at most
+three extra threads. If multiple slices fail, the first error in slice
+order wins.
 
-**Behaviour change:** before round 420, `decode_frame` /
-`encode_frame` silently fanned out across host threads for large
-multi-slice frames. If you relied on that, pass a budget explicitly or
-grant one through `set_execution_context`.
+The output stays byte-identical across budgets. The tests cover the
+19-fixture reference corpus at budgets 1, 2 and 8, and a 1280×720
+encode with uneven batches. Run `cargo bench --bench thread_scaling`
+to compare worker counts for eight slices on your machine.
 
 Code lengths over the whole wire range are decoded: the descriptor
 byte allows 1 … 254 bits (spec §05 §7.2), codes up to 32 bits go

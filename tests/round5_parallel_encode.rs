@@ -270,42 +270,19 @@ fn parallel_encode_roundtrips_through_decoder() {
     assert_eq!(dec_s.planes[2].samples, big_v);
 }
 
-/// Perf smoke: encoding a 1280×720 ULY4 8-slice frame on the parallel
-/// path should be measurably faster than the serial path. The
-/// assertion is intentionally loose (`parallel <= serial * 0.9`) to
-/// keep the test robust on busy CI; the headline numbers go in the
-/// README's measured table. If the parallel path is somehow slower,
-/// either the dispatch is broken or the threshold is wrong.
+/// Check byte identity at the resolution used by the thread_scaling
+/// benchmark, which measures throughput over repeated samples.
 #[test]
-fn perf_smoke_uly4_1280x720() {
-    use std::time::Instant;
-    let n = (1280 * 720) as usize;
+fn uly4_1280x720_gradient_matches_across_worker_budgets() {
+    let n = 1280 * 720;
     let y = noise_plane(0xdeadbeef, n);
     let u = noise_plane(0xfeedface, n);
     let v = noise_plane(0xcafebabe, n);
     let frame = frame_for(Fourcc::Uly4, &[y, u, v], 1280, 720, Predictor::Gradient, 8);
 
-    // Warm up the per-path caches once each so the timing isn't first-call dominated.
-    let _ = encode_frame_serial(&frame).unwrap();
-    let _ = encode_frame_parallel(&frame, 4).unwrap();
-
-    let t0 = Instant::now();
-    let _ = encode_frame_serial(&frame).unwrap();
-    let serial = t0.elapsed();
-
-    let t0 = Instant::now();
-    let _ = encode_frame_parallel(&frame, 4).unwrap();
-    let parallel = t0.elapsed();
-
-    eprintln!(
-        "perf 1280x720 ULY4 s=8 grad: serial={:?}, parallel={:?}",
-        serial, parallel
-    );
-    // Sanity check: parallel must not be dramatically *slower* than serial.
-    // Allow up to 1.5× serial as the floor: any worse and we have a bug,
-    // not a noisy measurement.
-    assert!(
-        parallel.as_nanos() * 2 <= serial.as_nanos() * 3,
-        "parallel ({parallel:?}) >> serial ({serial:?}); regression?"
-    );
+    let serial = encode_frame_serial(&frame).unwrap();
+    for workers in [3, 4, 7] {
+        let parallel = encode_frame_parallel(&frame, workers).unwrap();
+        assert!(parallel == serial, "packet differed with {workers} workers");
+    }
 }

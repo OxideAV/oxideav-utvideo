@@ -53,6 +53,7 @@ pub mod decoder;
 pub mod encoder;
 pub mod error;
 pub mod fourcc;
+mod parallel;
 // internal — exposed for tests/benches/examples; not part of the stable API
 #[doc(hidden)]
 pub mod huffman;

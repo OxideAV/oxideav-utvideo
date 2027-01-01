@@ -268,13 +268,13 @@ fn encode_plane(
     let num_slices = frame.num_slices;
     let predictor = frame.predictor;
 
-    let slices: Vec<(Vec<u8>, [u32; 256])> =
-        fan_out((0..num_slices).collect(), workers, |_, s: usize| {
-            let (r_start, r_end) = slice_row_range(height, row_step, num_slices, s);
-            let residuals = predict::forward_slice(predictor, samples, width, r_start, r_end);
-            let counts = histogram(&residuals);
-            (residuals, counts)
-        });
+    let mut slices = vec![(Vec::new(), [0u32; 256]); num_slices];
+    crate::parallel::try_for_each(&mut slices, workers, |s, (residuals, counts)| {
+        let (start, end) = slice_row_range(height, row_step, num_slices, s);
+        *residuals = predict::forward_slice(predictor, samples, width, start, end);
+        *counts = histogram(residuals);
+        Ok(())
+    })?;
 
     let mut counts = [0u64; 256];
     for (_, slice_counts) in &slices {
@@ -305,54 +305,13 @@ fn encode_plane(
         regions.push((region, residuals.as_slice()));
         remaining = tail;
     }
-    let complete = fan_out(regions, workers, |_, (region, residuals)| {
-        packer.pack(residuals, region)
-    });
-    if complete.contains(&false) {
-        // A residual without a code: the table was not built from these
-        // residuals. Unreachable from this function.
-        return Err(Error::HuffmanDecodeFailure { bit_position: 0 });
-    }
-    Ok(())
-}
-
-/// Run `f(index, item)` for every item and return the results in item
-/// order. With a budget above one the items are split into contiguous
-/// runs, one scoped thread per run, at most `workers.min(items.len())`
-/// threads; the host is never queried (threading contract). The join
-/// is a blocking wait.
-fn fan_out<I: Send, T: Send>(
-    items: Vec<I>,
-    workers: usize,
-    f: impl Fn(usize, I) -> T + Sync,
-) -> Vec<T> {
-    let n = items.len();
-    let threads = workers.min(n).max(1);
-    if threads == 1 {
-        return items
-            .into_iter()
-            .enumerate()
-            .map(|(i, item)| f(i, item))
-            .collect();
-    }
-    let run = n.div_ceil(threads);
-    let mut results: Vec<Option<T>> = (0..n).map(|_| None).collect();
-    std::thread::scope(|scope| {
-        let f = &f;
-        let mut items = items.into_iter().enumerate();
-        for slots in results.chunks_mut(run) {
-            let batch: Vec<(usize, I)> = items.by_ref().take(slots.len()).collect();
-            scope.spawn(move || {
-                for (slot, (i, item)) in slots.iter_mut().zip(batch) {
-                    *slot = Some(f(i, item));
-                }
-            });
+    crate::parallel::try_for_each(&mut regions, workers, |_, (region, residuals)| {
+        if packer.pack(residuals, region) {
+            Ok(())
+        } else {
+            Err(Error::HuffmanDecodeFailure { bit_position: 0 })
         }
-    });
-    results
-        .into_iter()
-        .map(|r| r.expect("every slot is filled before the scope ends"))
-        .collect()
+    })
 }
 
 /// Symbol counts of `data`. Four interleaved tables break the

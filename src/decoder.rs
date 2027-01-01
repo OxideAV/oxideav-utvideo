@@ -548,93 +548,25 @@ fn decode_plane_parallel(
     debug_assert_eq!(slice_bytes.len(), num_slices);
     debug_assert_eq!(out.len(), pw * ph);
 
-    // Compute per-slice (r_start, rows) and split the output buffer
-    // into disjoint row strips, one per slice.
-    let mut strip_specs: Vec<(usize, usize)> = Vec::with_capacity(num_slices);
+    // Each worker owns its output rows. The bitstream order determines
+    // which error to report even if a later slice finishes first.
+    let mut strips = Vec::with_capacity(num_slices);
+    let mut remaining = out;
     for s in 0..num_slices {
-        let (r_start, r_end) = slice_row_range(ph, row_step, num_slices, s);
-        strip_specs.push((r_start, r_end - r_start));
-    }
-
-    // Build a Vec of disjoint mutable strips by walking `out` and
-    // splitting off each slice's `rows * pw` bytes in turn.
-    let mut strips: Vec<&mut [u8]> = Vec::with_capacity(num_slices);
-    let mut remaining: &mut [u8] = out;
-    for &(_, rows) in &strip_specs {
-        let take = rows * pw;
-        let (head, tail) = remaining.split_at_mut(take);
-        strips.push(head);
+        let (start, end) = slice_row_range(ph, row_step, num_slices, s);
+        let rows = end - start;
+        let (strip, tail) = remaining.split_at_mut(rows * pw);
+        strips.push((strip, rows));
         remaining = tail;
     }
     debug_assert!(remaining.is_empty());
-
-    // Bound the thread fanout by the caller-granted budget, clamped to
-    // the work-unit count (more threads than slices is pointless) and
-    // never below 1. The host is deliberately NOT queried here — the
-    // threading contract makes the budget the caller's decision.
-    let par = workers.min(num_slices).max(1);
-
-    // Use std::thread::scope so non-'static borrows of `slice_bytes` +
-    // `table` are sound. Errors are collected by index then merged.
-    let errors: std::sync::Mutex<Option<(usize, Error)>> = std::sync::Mutex::new(None);
-
-    std::thread::scope(|scope| {
-        // Pair (strip, slice_idx, rows) for thread dispatch.
-        let mut work: Vec<(&mut [u8], usize, usize)> = strips
-            .into_iter()
-            .enumerate()
-            .map(|(s, strip)| (strip, s, strip_specs[s].1))
-            .collect();
-
-        // Chunk slices across `par` threads in round-robin order to
-        // keep the work distribution roughly balanced even when slice
-        // sizes vary.
-        let chunk_size = work.len().div_ceil(par);
-        let mut chunks: Vec<Vec<(&mut [u8], usize, usize)>> = Vec::with_capacity(par);
-        for _ in 0..par {
-            chunks.push(Vec::new());
+    crate::parallel::try_for_each(&mut strips, workers, |s, (strip, rows)| {
+        if !strip.is_empty() {
+            table.decode_slice_into(slice_bytes[s], strip)?;
+            predict::apply_slice_in_place(predictor, strip, pw, *rows);
         }
-        for (i, item) in work.drain(..).enumerate() {
-            let bucket = i / chunk_size.max(1);
-            chunks[bucket.min(par - 1)].push(item);
-        }
-
-        let errors_ref = &errors;
-        for chunk in chunks {
-            scope.spawn(move || {
-                for (strip, s_idx, rows) in chunk {
-                    let n_pixels = rows * pw;
-                    if n_pixels == 0 {
-                        continue;
-                    }
-                    let res = table.decode_slice_into(slice_bytes[s_idx], strip);
-                    match res {
-                        Ok(_) => {
-                            predict::apply_slice_in_place(predictor, strip, pw, rows);
-                        }
-                        Err(e) => {
-                            let mut guard = errors_ref.lock().unwrap();
-                            let take = guard
-                                .as_ref()
-                                .map(|(prev, _)| s_idx < *prev)
-                                .unwrap_or(true);
-                            if take {
-                                *guard = Some((s_idx, e));
-                            }
-                            // Continue draining the chunk so other
-                            // threads can finish; the first-failing
-                            // slice's error still wins.
-                        }
-                    }
-                }
-            });
-        }
-    });
-
-    if let Some((_, e)) = errors.into_inner().unwrap() {
-        return Err(e);
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 #[cfg(test)]
